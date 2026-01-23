@@ -6,46 +6,62 @@ static const BaseType_t app_cpu = 0;
 static const BaseType_t app_cpu = 1;
 #endif
 
-const char msg[] = "Hello, FreeRTOS on Arduino!";
+// LED
+static const int led_pin = GPIO_NUM_48;
 
 static TaskHandle_t task_1 = NULL;
 static TaskHandle_t task_2 = NULL;
 
-void startTask1(void* pvParameters) {
-  int msg_len = strlen(msg);
+QueueHandle_t queue;
 
+// UART handle task
+void startTask1(void* pvParameters) {
   while (1) {
-    Serial.println();
-    
-    for (int i = 0; i < msg_len; i++) {
-      Serial.print(msg[i]);
-      vTaskDelay(20 / portTICK_PERIOD_MS);
+    if (Serial.available() > 0) {
+        String c = Serial.readStringUntil('\n');
+        int queue_value = c.toInt();
+        if (xQueueSend(queue, &queue_value, 0) == pdPASS) {
+            Serial.println( "Sent to queue: " + String( queue_value ) );
+        } else {
+            Serial.println( "Failed to send to queue: " + String( queue_value ) );
+        }
     }
 
-    Serial.println();
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    vTaskDelay(100 / portTICK_PERIOD_MS);
   }
 }
 
+// blink LED Task
 void startTask2(void* pvParameters) {
+  int led_freq = 500;
+  int received_val;
+
   while (1) {
-    Serial.print('*');
-    vTaskDelay(100 / portTICK_PERIOD_MS);
+    if (xQueueReceive(queue, &received_val, 0) == pdPASS) {
+      led_freq = received_val; 
+    }   
+    digitalWrite(led_pin, HIGH);
+    vTaskDelay(led_freq / portTICK_PERIOD_MS);
+    digitalWrite(led_pin, LOW);
+    vTaskDelay(led_freq / portTICK_PERIOD_MS);
   }
 }
 
 void setup() {
   // put your setup code here, to run once:
-  Serial.begin(300);
+  Serial.begin(115200);
 
   // wait a moment so we don't miss the Serial output
   vTaskDelay(1000);
+  pinMode(led_pin, OUTPUT); // Initialize LED pin
+  queue = xQueueCreate(5, sizeof(int));
+
   Serial.println();
-  Serial.println("FreeRTOS Task");
+  Serial.println("2 Tasks challenge demo");
   
   xTaskCreatePinnedToCore(startTask1,
                           "Task 1",
-                          1024,
+                          2048,
                           NULL,
                           1,
                           &task_1,
@@ -53,26 +69,13 @@ void setup() {
   );
   xTaskCreatePinnedToCore(startTask2,
                           "Task 2",
-                          1024,
+                          2048,
                           NULL,
-                          2,
+                          1,
                           &task_2,
                           app_cpu
   );
 }
-
 void loop() {
   // put your main code here, to run repeatedly:
-  for (int i = 0; i < 5; i++) {
-    vTaskSuspend(task_2);
-    vTaskDelay(2000 / portTICK_PERIOD_MS);
-    vTaskResume(task_2);
-    vTaskDelay(2000 / portTICK_PERIOD_MS);
-  }
-
-  if (task_1 != NULL) {
-    vTaskDelete(task_1);
-    task_1 = NULL;
-  }
 }
-

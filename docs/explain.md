@@ -1,30 +1,6 @@
-#Explain
-
-im trying to setup a preemptive RTOS example.
-
-task 1 will have lower priority and task 2 will have higher priority.
-
-use main to control both task, suspend then resume task 2, delete task 1
+Using FreeRTOS, create two separate tasks. One listens for an integer over UART (from the Serial Monitor) and sets a variable when it sees an integer. The other task blinks the onboard LED (or other connected LED) at a rate specified by that integer. In effect, you want to create a multi-threaded system that allows for the user interface to run concurrently with the control task (the blinking LED).
 
 
-output:
+If the user sends a new frequency while the LED is in the "OFF" phase, the task has to finish that vTaskDelay, loop back to the top, and then it sees the new frequency.
 
-Hello, FreeRTOS on Ardu*ino!
-**********
-H*ello,* Free*RTOS *on Ar*duino*!
-****
-Hello, FreeRTOS on Arduino!
-**
-He*llo, *FreeR*TOS o*n Ard*uino!*
-**********
-Hello*, Fre*eRTOS* on Arduino!
-
-Hello, FreeRTOS on Arduino!
-********
-H*ello,* Free*RTOS *on Ar*duino*!
-*******
-Hello, FreeRTOS on Arduino!
-
-
-if i did like the exampl;e of shawn hymel, it won't output the preemptive behavior.
-so i need to make task 1 slow by adding a delay in the task 1 loop.
+ What if you wanted the LED to update instantly, even if it was in the middle of a long 10-second blink?
