@@ -3,4 +3,5 @@ Using FreeRTOS, create two separate tasks. One listens for an integer over UART 
 
 If the user sends a new frequency while the LED is in the "OFF" phase, the task has to finish that vTaskDelay, loop back to the top, and then it sees the new frequency.
 
+
  What if you wanted the LED to update instantly, even if it was in the middle of a long 10-second blink?
