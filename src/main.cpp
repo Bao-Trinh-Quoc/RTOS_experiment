@@ -8,46 +8,42 @@ static const BaseType_t app_cpu = 1;
 
 // LED
 static const int led_pin = GPIO_NUM_48;
-static int led_delay = 500;   // milliseconds
 
-static const uint8_t buf_len = 20;
+struct BlinkMessages {
+  char messages[20];
+  int count;
+};
+QueueHandle_t queue1 = xQueueCreate(5, sizeof(uint32_t));
+QueueHandle_t queue2 = xQueueCreate(5, sizeof(struct BlinkMessages));
 
-void toggleLED(void* pvParameters) {
-  while (1) {
-    digitalWrite(led_pin, HIGH);
-    vTaskDelay(led_delay / portTICK_PERIOD_MS);
-    digitalWrite(led_pin, LOW);
-    vTaskDelay(led_delay / portTICK_PERIOD_MS);
-  }
+// role of task specified in requirement.md
+void task_A(void *pvParameters) {
+
 }
 
-void readSerial(void* pvParameters) {
-  char c;
-  char input_buf[buf_len];
-  uint8_t idx = 0;
-
-  memset(input_buf, 0, buf_len);
+void task_B(void *pvParameters) {
+  uint32_t delay_ms = 1000;
+  TickType_t xLastWakeTime = xTaskGetTickCount();
+  int blink_count = 0;
 
   while (1) {
-    if (Serial.available() > 0) {
-      c = Serial.read();
-      if (c == '\n') {
-        led_delay = atoi(input_buf);
-        Serial.print("LED delay set to: ");
-        Serial.println(led_delay);
-        memset(input_buf, 0, buf_len);
-        idx = 0;
-      } else {
-        if (idx < buf_len - 1) {
-          input_buf[idx] = c;
-          idx++;
-        }
-      }
+    if (xQueueReceive(queue1, &delay_ms, 0) == pdPASS) {
+      // update delay here
     }
+
+    // Toggle LED
+    digitalWrite(led_pin, !digitalRead(led_pin));
+    blink_count++;
+
+    if (blink_count >= 200) { // 100 full cycles
+      struct BlinkMessages msg;
+      snprintf(msg.messages, sizeof(msg.messages), "Blinked");
+      msg.count = blink_count / 2;
+      xQueueSend(queue2, &msg, 0);
+    }
+    xTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(delay_ms));
   }
 }
-
-
 
 void setup() {
   // put your setup code here, to run once:
@@ -56,26 +52,9 @@ void setup() {
   vTaskDelay(1000);
   pinMode(led_pin, OUTPUT); // Initialize LED pin
 
-  Serial.println("Multi-task LED DEMO");
 
-  xTaskCreatePinnedToCore(
-      toggleLED,          // Function to implement the task
-      "LED Toggle Task",  // Name of the task
-      2048,               // Stack size in words
-      NULL,               // Task input parameter
-      1,                  // Priority of the task
-      NULL,               // Task handle
-      app_cpu);          // Core where the task should run
-  xTaskCreatePinnedToCore(
-      readSerial,
-      "Serial Read Task",
-      2048,
-      NULL,
-      2,
-      NULL,
-      app_cpu);
+  Serial.println("Queue demo");
 
-  vTaskDelete(NULL);
 }
 void loop() {
   // put your main code here, to run repeatedly:
