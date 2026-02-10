@@ -10,26 +10,20 @@ static const BaseType_t app_cpu = 1;
 // LED
 static const int led_pin = GPIO_NUM_48;
 
-TimerHandle_t xAutoDimtimer;
+// defined as volatile to prevent optimization issues in interrupt context
+volatile int interrupt_counter = 0;
 
-void timerCallback(TimerHandle_t xTimer) {
-  digitalWrite(led_pin, LOW);
+int total_interrupt_counter = 0;
+
+hw_timer_t* timer = NULL;
+
+portMUX_TYPE timerMux = portMUX_INITIALIZER_UNLOCKED;
+
+void IRAM_ATTR onTimer() {
+  portENTER_CRITICAL(&timerMux);
+  interrupt_counter++;
+  portEXIT_CRITICAL(&timerMux);
 }
-
-void readSerialTask(void * pvParameters) {
-  while (1) {
-    if (Serial.available()) {
-      int c = Serial.read();
-      Serial.write(c);
-
-      digitalWrite(led_pin, HIGH);
-      xTimerStart(xAutoDimtimer, 0);
-    }
-    vTaskDelay(10 / portTICK_PERIOD_MS);
-  }
-
-}
-
 void setup() {
 
   // Configure Serial
@@ -38,32 +32,24 @@ void setup() {
   // Configure LED
   pinMode(led_pin, OUTPUT);
 
-  // Wait a moment to start (so we don't miss Serial output)
-  vTaskDelay(1000 / portTICK_PERIOD_MS);
-  Serial.println();
-  Serial.println("---FreeRTOS---");  
-
-  // Create a task to read Serial input
-  xTaskCreatePinnedToCore(
-    readSerialTask,
-    "ReadSerial",
-    2048,
-    NULL,
-    1,
-    NULL,
-    app_cpu
-  );
-
-  xAutoDimtimer = xTimerCreate(
-    "AutoDim",
-    pdMS_TO_TICKS(5000),
-    pdFALSE,
-    ( void * ) 0,
-    timerCallback
-  );
-
-  xTimerStart(xAutoDimtimer, 0);
+  timer = timerBegin(0, 80, true); // Timer 0, prescaler 80, count up
+  timerAttachInterrupt(timer, &onTimer, true);
+  timerAlarmWrite(timer, 1000000, true);
+  timerAlarmEnable(timer);
 }
 
 void loop() {
+  if (interrupt_counter > 0) {
+    Serial.print("Interrupt counter: ");
+    Serial.println(interrupt_counter);
+    portENTER_CRITICAL(&timerMux);
+    interrupt_counter--; 
+    portEXIT_CRITICAL(&timerMux);
+
+    total_interrupt_counter++;
+
+    Serial.print("Total number of interrupts: ");
+    Serial.println(total_interrupt_counter);
+
+  }
 }
