@@ -27,23 +27,31 @@ void eat(void *parameters) {
 
   int num;
   char buf[50];
-
+  int idx1, idx2;
   // Copy parameter and increment semaphore count
   num = *(int *)parameters;
   xSemaphoreGive(bin_sem);
 
+  if (num < (num + 1) % NUM_TASKS) {
+    idx1 = num;
+    idx2 = (num + 1) % NUM_TASKS;
+  }
+  else {
+    idx1 = (num + 1) % NUM_TASKS;
+    idx2 = num;
+  }
   // Take left chopstick
-  
-  xSemaphoreTake(chopstick[(num+1)%NUM_TASKS], portMAX_DELAY);
-  sprintf(buf, "Philosopher %i took chopstick %i", num, (num+1)%NUM_TASKS);
+  // xSemaphoreTake(chopstick[(num+1)%NUM_TASKS], portMAX_DELAY);
+  xSemaphoreTake(chopstick[idx1], portMAX_DELAY);
+  sprintf(buf, "Philosopher %i took chopstick %i", num, num);
   Serial.println(buf);
 
   // Add some delay to force deadlock
   vTaskDelay(1 / portTICK_PERIOD_MS);
 
   // Take right chopstick
-  xSemaphoreTake(chopstick[num], portMAX_DELAY);
-  sprintf(buf, "Philosopher %i took chopstick %i", num, num);
+  xSemaphoreTake(chopstick[idx2], portMAX_DELAY);
+  sprintf(buf, "Philosopher %i took chopstick %i", num, (num+1)%NUM_TASKS);
   Serial.println(buf);
 
   // Do some eating
