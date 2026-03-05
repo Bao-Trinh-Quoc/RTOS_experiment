@@ -18,7 +18,7 @@ enum { TASK_STACK_SIZE = 2048 };  // Bytes in ESP32, words in vanilla FreeRTOS
 static SemaphoreHandle_t bin_sem;   // Wait for parameters to be read
 static SemaphoreHandle_t done_sem;  // Notifies main task when done
 static SemaphoreHandle_t chopstick[NUM_TASKS];
-
+static SemaphoreHandle_t arbitrator;
 //*****************************************************************************
 // Tasks
 
@@ -32,18 +32,19 @@ void eat(void *parameters) {
   num = *(int *)parameters;
   xSemaphoreGive(bin_sem);
 
+  xSemaphoreTake(arbitrator, portMAX_DELAY);
   // Take left chopstick
-  
-  xSemaphoreTake(chopstick[(num+1)%NUM_TASKS], portMAX_DELAY);
-  sprintf(buf, "Philosopher %i took chopstick %i", num, (num+1)%NUM_TASKS);
+  xSemaphoreTake(chopstick[num], portMAX_DELAY);
+  sprintf(buf, "Philosopher %i took chopstick %i", num, num);
   Serial.println(buf);
 
   // Add some delay to force deadlock
   vTaskDelay(1 / portTICK_PERIOD_MS);
 
   // Take right chopstick
-  xSemaphoreTake(chopstick[num], portMAX_DELAY);
-  sprintf(buf, "Philosopher %i took chopstick %i", num, num);
+  xSemaphoreTake(chopstick[(num+1)%NUM_TASKS], portMAX_DELAY);
+  sprintf(buf, "Philosopher %i took chopstick %i", num, (num+1)%NUM_TASKS);
+  
   Serial.println(buf);
 
   // Do some eating
@@ -62,6 +63,7 @@ void eat(void *parameters) {
   Serial.println(buf);
 
   // Notify main task and delete self
+  xSemaphoreGive(arbitrator);
   xSemaphoreGive(done_sem);
   vTaskDelete(NULL);
 }
@@ -82,6 +84,7 @@ void setup() {
   for (int i = 0; i < NUM_TASKS; i++) {
     chopstick[i] = xSemaphoreCreateMutex();
   }
+  arbitrator = xSemaphoreCreateMutex();
 
   // Have the philosphers start eating
   for (int i = 0; i < NUM_TASKS; i++) {
