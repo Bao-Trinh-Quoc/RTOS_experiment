@@ -1,74 +1,122 @@
+/**
+ * ESP32 Priority Inversion Demo
+ * 
+ * Demonstrate priority inversion.
+ * 
+ * Date: February 12, 2021
+ * Author: Shawn Hymel
+ * License: 0BSD
+ */
 #include <Arduino.h>
-#include <stdlib.h>
-#include "timers.h"
+// You'll likely need this on vanilla FreeRTOS
+//#include semphr.h
+
+// Use only core 1 for demo purposes
 #if CONFIG_FREERTOS_UNICORE
-static const BaseType_t app_cpu = 0;
+  static const BaseType_t app_cpu = 0;
 #else
-static const BaseType_t app_cpu = 1;
+  static const BaseType_t app_cpu = 1;
 #endif
 
-// LED
-static const int led_pin = GPIO_NUM_48;
-
 // Settings
-enum { NUM_TASKS = 5 };           // Number of tasks (philosophers)
-enum { TASK_STACK_SIZE = 2048 };  // Bytes in ESP32, words in vanilla FreeRTOS
+TickType_t cs_wait = 250;   // Time spent in critical section (ms)
+TickType_t med_wait = 5000; // Time medium task spends working (ms)
 
 // Globals
-static SemaphoreHandle_t bin_sem;   // Wait for parameters to be read
-static SemaphoreHandle_t done_sem;  // Notifies main task when done
-static SemaphoreHandle_t chopstick[NUM_TASKS];
-static SemaphoreHandle_t arbitrator;
+static SemaphoreHandle_t lock;
+static portMUX_TYPE spinlock = portMUX_INITIALIZER_UNLOCKED;
 //*****************************************************************************
 // Tasks
 
-// The only task: eating
-void eat(void *parameters) {
+// Task L (low priority)
+void doTaskL(void *parameters) {
 
-  int num;
-  char buf[50];
+  TickType_t timestamp;
 
-  // Copy parameter and increment semaphore count
-  num = *(int *)parameters;
-  xSemaphoreGive(bin_sem);
+  // Do forever
+  while (1) {
 
-  xSemaphoreTake(arbitrator, portMAX_DELAY);
-  // Take left chopstick
-  xSemaphoreTake(chopstick[num], portMAX_DELAY);
-  sprintf(buf, "Philosopher %i took chopstick %i", num, num);
-  Serial.println(buf);
+    // Take lock
+    Serial.println("Task L trying to take lock...");
+    timestamp = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    // xSemaphoreTake(lock, portMAX_DELAY);
+    portENTER_CRITICAL(&spinlock);
 
-  // Add some delay to force deadlock
-  vTaskDelay(1 / portTICK_PERIOD_MS);
+    // Say how long we spend waiting for a lock
+    Serial.print("Task L got lock. Spent ");
+    Serial.print((xTaskGetTickCount() * portTICK_PERIOD_MS) - timestamp);
+    Serial.println(" ms waiting for lock. Doing some work...");
 
-  // Take right chopstick
-  xSemaphoreTake(chopstick[(num+1)%NUM_TASKS], portMAX_DELAY);
-  sprintf(buf, "Philosopher %i took chopstick %i", num, (num+1)%NUM_TASKS);
-  
-  Serial.println(buf);
+    // Hog the processor for a while doing nothing
+    timestamp = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    while ( (xTaskGetTickCount() * portTICK_PERIOD_MS) - timestamp < cs_wait);
 
-  // Do some eating
-  sprintf(buf, "Philosopher %i is eating", num);
-  Serial.println(buf);
-  vTaskDelay(10 / portTICK_PERIOD_MS);
+    // Release lock
+    Serial.println("Task L releasing lock.");
+    // xSemaphoreGive(lock);
+    portEXIT_CRITICAL(&spinlock);
 
-  // Put down right chopstick
-  xSemaphoreGive(chopstick[(num+1)%NUM_TASKS]);
-  sprintf(buf, "Philosopher %i returned chopstick %i", num, (num+1)%NUM_TASKS);
-  Serial.println(buf);
-
-  // Put down left chopstick
-  xSemaphoreGive(chopstick[num]);
-  sprintf(buf, "Philosopher %i returned chopstick %i", num, num);
-  Serial.println(buf);
-
-  // Notify main task and delete self
-  xSemaphoreGive(arbitrator);
-  xSemaphoreGive(done_sem);
-  vTaskDelete(NULL);
+    // Go to sleep
+    vTaskDelay(500 / portTICK_PERIOD_MS);
+  }
 }
+
+// Task M (medium priority)
+void doTaskM(void *parameters) {
+
+  TickType_t timestamp;
+
+  // Do forever
+  while (1) {
+
+    // Hog the processor for a while doing nothing
+    Serial.println("Task M doing some work...");
+    timestamp = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    while ( (xTaskGetTickCount() * portTICK_PERIOD_MS) - timestamp < med_wait);
+
+    // Go to sleep
+    Serial.println("Task M done!");
+    vTaskDelay(500 / portTICK_PERIOD_MS);
+  }
+}
+
+// Task H (high priority)
+void doTaskH(void *parameters) {
+
+  TickType_t timestamp;
+
+  // Do forever
+  while (1) {
+
+    // Take lock
+    Serial.println("Task H trying to take lock...");
+    timestamp = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    // xSemaphoreTake(lock, portMAX_DELAY);
+    portENTER_CRITICAL(&spinlock);
+
+    // Say how long we spend waiting for a lock
+    Serial.print("Task H got lock. Spent ");
+    Serial.print((xTaskGetTickCount() * portTICK_PERIOD_MS) - timestamp);
+    Serial.println(" ms waiting for lock. Doing some work...");
+
+    // Hog the processor for a while doing nothing
+    timestamp = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    while ( (xTaskGetTickCount() * portTICK_PERIOD_MS) - timestamp < cs_wait);
+
+    // Release lock
+    Serial.println("Task H releasing lock.");
+    // xSemaphoreGive(lock);
+    portEXIT_CRITICAL(&spinlock);
+
+    // Go to sleep
+    vTaskDelay(500 / portTICK_PERIOD_MS);
+  }
+}
+
+//*****************************************************************************
+// Main (runs as its own task with priority 1 on core 1)
+
 void setup() {
-  char task_name[20];
 
   // Configure Serial
   Serial.begin(115200);
@@ -76,41 +124,48 @@ void setup() {
   // Wait a moment to start (so we don't miss Serial output)
   vTaskDelay(1000 / portTICK_PERIOD_MS);
   Serial.println();
-  Serial.println("---FreeRTOS Dining Philosophers Challenge---");
+  Serial.println("---FreeRTOS Priority Inversion Demo---");
 
-  // Create kernel objects before starting tasks
-  bin_sem = xSemaphoreCreateBinary();
-  done_sem = xSemaphoreCreateCounting(NUM_TASKS, 0);
-  for (int i = 0; i < NUM_TASKS; i++) {
-    chopstick[i] = xSemaphoreCreateMutex();
-  }
-  arbitrator = xSemaphoreCreateMutex();
+  // Create semaphores and mutexes before starting tasks
+  lock = xSemaphoreCreateBinary();
+  xSemaphoreGive(lock); // Make sure binary semaphore starts at 1
 
-  // Have the philosphers start eating
-  for (int i = 0; i < NUM_TASKS; i++) {
-    sprintf(task_name, "Philosopher %i", i);
-    xTaskCreatePinnedToCore(eat,
-                            task_name,
-                            TASK_STACK_SIZE,
-                            (void *)&i,
-                            1,
-                            NULL,
-                            app_cpu);
-    xSemaphoreTake(bin_sem, portMAX_DELAY);
-  }
+  // The order of starting the tasks matters to force priority inversion
 
+  // Start Task L (low priority)
+  xTaskCreatePinnedToCore(doTaskL,
+                          "Task L",
+                          1024,
+                          NULL,
+                          1,
+                          NULL,
+                          app_cpu);
+  
+  // Introduce a delay to force priority inversion
+  vTaskDelay(1 / portTICK_PERIOD_MS);
 
-  // Wait until all the philosophers are done
-  for (int i = 0; i < NUM_TASKS; i++) {
-    xSemaphoreTake(done_sem, portMAX_DELAY);
-  }
+  // Start Task H (high priority)
+  xTaskCreatePinnedToCore(doTaskH,
+                          "Task H",
+                          1024,
+                          NULL,
+                          3,
+                          NULL,
+                          app_cpu);
 
-  // Say that we made it through without deadlock
-  Serial.println("Done! No deadlock occurred!");
+  // Start Task M (medium priority)
+  xTaskCreatePinnedToCore(doTaskM,
+                          "Task M",
+                          1024,
+                          NULL,
+                          2,
+                          NULL,
+                          app_cpu);
 
-
+  // Delete "setup and loop" task
+  vTaskDelete(NULL);
 }
 
 void loop() {
-
+  // Execution should never get here
 }
